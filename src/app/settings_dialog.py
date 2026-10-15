@@ -22,6 +22,7 @@ class SettingsDialog(QDialog):
         current_refresh_interval=5,
         start_minimized=False,
         max_power_w=DEFAULT_MAX_POWER_W,
+        reapply_minutes=0,
     ):
         super().__init__(parent)
 
@@ -82,6 +83,17 @@ class SettingsDialog(QDialog):
             "configurable TDP range and your device's cooling before raising it."
         )
         limits_layout.addRow("Maximum allowed power:", self.max_power_spin)
+        self.reapply_spin = QSpinBox()
+        self.reapply_spin.setRange(0, 60)
+        self.reapply_spin.setSpecialValueText("Off")
+        self.reapply_spin.setSuffix(" min")
+        self.reapply_spin.setValue(reapply_minutes)
+        self.reapply_spin.setToolTip(
+            "Limits are always re-applied after resume, AC changes and platform "
+            "profile changes. Enable this if your device also resets them "
+            "silently at other times."
+        )
+        limits_layout.addRow("Also re-apply every:", self.reapply_spin)
         layout.addWidget(limits_group)
 
         # Buttons
@@ -104,3 +116,6 @@ class SettingsDialog(QDialog):
 
     def get_max_power(self):
         return self.max_power_spin.value()
+
+    def get_reapply_minutes(self):
+        return self.reapply_spin.value()

@@ -26,6 +26,7 @@ from src.app.profile_manager import ProfileManager
 from src.app.fan_profile_editor import FanProfileEditor
 from src.app.nbfc_manager import NBFCManager
 from src.app.privileged import run_helper
+from src.app.reset_watcher import ResetWatcher
 from src.app.settings_dialog import SettingsDialog
 from src.app.gauge_widget import CircularGauge
 from src.version import __version__
@@ -51,6 +52,13 @@ class MainWindow(QMainWindow):
 
         # Set up the UI
         self.init_ui()
+
+        # Re-apply TDP limits after events where firmware tends to reset them
+        self.reapply_minutes = self._settings.value(
+            "tdp/reapply_interval_min", 0, type=int
+        )
+        self.reset_watcher = ResetWatcher(self, self.profile_manager.reapply_limits)
+        self.reset_watcher.set_periodic_minutes(self.reapply_minutes)
 
         # Set up system tray
         self.setup_system_tray()
@@ -374,6 +382,7 @@ class MainWindow(QMainWindow):
             self.refresh_interval,
             self.start_minimized,
             self.profile_manager.max_power_w,
+            self.reapply_minutes,
         )
         if dialog.exec():
             self.refresh_interval = dialog.get_refresh_interval()
@@ -382,6 +391,9 @@ class MainWindow(QMainWindow):
             self._settings.setValue("startup/minimize_to_tray", self.start_minimized)
             self._settings.sync()
             self.profile_manager.set_max_power(dialog.get_max_power())
+            self.reapply_minutes = dialog.get_reapply_minutes()
+            self._settings.setValue("tdp/reapply_interval_min", self.reapply_minutes)
+            self.reset_watcher.set_periodic_minutes(self.reapply_minutes)
 
     def delayed_fan_setting(self):
         # Cancel previous timer if it exists
