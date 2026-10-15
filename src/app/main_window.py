@@ -349,12 +349,10 @@ class MainWindow(QMainWindow):
             except (ValueError, TypeError):
                 print(f"Could not convert power to float: {power}")
             
-        # Update the power gauge max value based on current profile's fast limit
-        if hasattr(self, 'profile_manager') and hasattr(self.profile_manager, 'current_profile'):
-            if self.profile_manager.current_profile and 'fast-limit' in self.profile_manager.current_profile:
-                fast_limit = self.profile_manager.current_profile['fast-limit']
-                # Set gauge max to fast limit + 5W buffer
-                self.power_gauge.set_max_value(fast_limit + 5)
+        # Scale the power gauge to the active boost limit plus headroom
+        active = self.profile_manager.active_profile
+        if active:
+            self.power_gauge.set_max_value(active["fast-limit"] + 5)
 
         # Update combined graph
         self.combined_graph.update_data(temperature, fan_speed)
@@ -371,13 +369,19 @@ class MainWindow(QMainWindow):
 
     def open_settings(self):
         """Open the settings dialog"""
-        dialog = SettingsDialog(self, self.refresh_interval, self.start_minimized)
+        dialog = SettingsDialog(
+            self,
+            self.refresh_interval,
+            self.start_minimized,
+            self.profile_manager.max_power_w,
+        )
         if dialog.exec():
             self.refresh_interval = dialog.get_refresh_interval()
             self.refresh_timer.setInterval(self.refresh_interval * 1000)
             self.start_minimized = dialog.get_start_minimized()
             self._settings.setValue("startup/minimize_to_tray", self.start_minimized)
             self._settings.sync()
+            self.profile_manager.set_max_power(dialog.get_max_power())
 
     def delayed_fan_setting(self):
         # Cancel previous timer if it exists

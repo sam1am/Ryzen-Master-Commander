@@ -1,1 +1,11 @@
-{"name": "WinMini-MaxDocked", "fast-limit": 20, "slow-limit": 10, "slow-time": 60, "tctl-temp": 95, "apu-skin-temp": 55, "max-performance": true, "power-saving": false}
+{
+  "name": "WinMini-MaxPerformance",
+  "stapm-limit": 25,
+  "slow-limit": 28,
+  "fast-limit": 30,
+  "slow-time": 60,
+  "tctl-temp": 95,
+  "apu-skin-temp": 55,
+  "max-performance": true,
+  "power-profile": "performance"
+}

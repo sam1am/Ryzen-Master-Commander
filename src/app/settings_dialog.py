@@ -7,12 +7,22 @@ from PyQt6.QtWidgets import (
     QSlider,
     QPushButton,
     QCheckBox,
+    QSpinBox,
+    QFormLayout,
 )
 from PyQt6.QtCore import Qt
 
+from src.app.tdp import ABSOLUTE_MAX_POWER_W, DEFAULT_MAX_POWER_W
+
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent=None, current_refresh_interval=5, start_minimized=False):
+    def __init__(
+        self,
+        parent=None,
+        current_refresh_interval=5,
+        start_minimized=False,
+        max_power_w=DEFAULT_MAX_POWER_W,
+    ):
         super().__init__(parent)
 
         self.setWindowTitle("Settings")
@@ -60,6 +70,20 @@ class SettingsDialog(QDialog):
         startup_layout.addWidget(self.minimize_to_tray_checkbox)
         layout.addWidget(startup_group)
 
+        # Power limits group
+        limits_group = QGroupBox("Power Limits")
+        limits_layout = QFormLayout(limits_group)
+        self.max_power_spin = QSpinBox()
+        self.max_power_spin.setRange(10, ABSOLUTE_MAX_POWER_W)
+        self.max_power_spin.setSuffix(" W")
+        self.max_power_spin.setValue(max_power_w)
+        self.max_power_spin.setToolTip(
+            "Upper bound for the Sustained and Boost fields. Check your CPU's "
+            "configurable TDP range and your device's cooling before raising it."
+        )
+        limits_layout.addRow("Maximum allowed power:", self.max_power_spin)
+        layout.addWidget(limits_group)
+
         # Buttons
         button_layout = QHBoxLayout()
         save_button = QPushButton("Save")
@@ -77,3 +101,6 @@ class SettingsDialog(QDialog):
 
     def get_start_minimized(self):
         return self.minimize_to_tray_checkbox.isChecked()
+
+    def get_max_power(self):
+        return self.max_power_spin.value()
