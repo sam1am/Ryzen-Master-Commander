@@ -17,11 +17,12 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
 )
-from PyQt6.QtCore import Qt, QTimer, QSettings
+from PyQt6.QtCore import Qt, QTimer, QSettings, QProcess
 from PyQt6.QtGui import QIcon, QAction
 
 from src.app.graphs import CombinedGraph
-from src.app.system_utils import get_system_readings
+from src.app.power_profiles import current_state, describe_state
+from src.app.sensors import parse_nbfc_status, read_apu_power, read_cpu_temp
 from src.app.profile_manager import ProfileManager
 from src.app.fan_profile_editor import FanProfileEditor
 from src.app.nbfc_manager import NBFCManager
@@ -38,7 +39,8 @@ class MainWindow(QMainWindow):
 
         # Initialize instance variables
         self.profile_manager = ProfileManager()
-        self.fan_speed_adjustment_delay = None
+        self._nbfc_status_process = None
+        QApplication.instance().aboutToQuit.connect(self._stop_nbfc_query)
 
         self._settings = QSettings("MerryThieves", "RyzenMasterCommander")
 
@@ -326,44 +328,72 @@ class MainWindow(QMainWindow):
             QFrame(frameShape=QFrame.Shape.VLine)
         )
         self.status_bar.addPermanentWidget(self.current_profile_label)
+        self.status_bar.addPermanentWidget(
+            QFrame(frameShape=QFrame.Shape.VLine)
+        )
+        self.os_profile_label = QLabel("OS: --")
+        self.os_profile_label.setToolTip(
+            "ACPI platform profile, CPU energy-performance preference and governor"
+        )
+        self.status_bar.addPermanentWidget(self.os_profile_label)
 
     def update_readings(self):
-        temperature, fan_speed, current_profile, power = get_system_readings()
+        """Read sensors; fan data comes from nbfc asynchronously."""
+        if self._nbfc_status_process is not None:
+            return  # previous nbfc query still running
+        process = QProcess(self)
+        self._nbfc_status_process = process
 
-        # Update status bar labels
-        self.temp_label.setText(f"Temperature: {temperature}°C")
-        self.fan_speed_label.setText(f"Fan Speed: {fan_speed}%")
-        self.power_label.setText(f"Power: {power} W")
-        self.current_profile_label.setText(
-            f"Current Profile: {current_profile}"
+        def done(output):
+            self._nbfc_status_process = None
+            process.deleteLater()
+            self.show_readings(parse_nbfc_status(output) if output else (None, None, None))
+
+        process.finished.connect(
+            lambda *_: done(process.readAllStandardOutput().data().decode("utf-8", "ignore"))
         )
+        process.errorOccurred.connect(
+            lambda err: done("") if err == QProcess.ProcessError.FailedToStart else None
+        )
+        process.start("nbfc", ["status", "-a"])
 
-        # Update gauges
-        if fan_speed != "n/a":
-            try:
-                self.fan_gauge.set_value(float(fan_speed))
-            except (ValueError, TypeError):
-                print(f"Could not convert fan speed to float: {fan_speed}")
+    def _stop_nbfc_query(self):
+        process = self._nbfc_status_process
+        if process is not None:
+            self._nbfc_status_process = None
+            process.disconnect()
+            process.kill()
+            process.waitForFinished(1000)
 
-        if temperature != "n/a":
-            try:
-                self.temp_gauge.set_value(float(temperature))
-            except (ValueError, TypeError):
-                print(f"Could not convert temperature to float: {temperature}")
-        
-        if power != "n/a":
-            try:
-                self.power_gauge.set_value(float(power))
-            except (ValueError, TypeError):
-                print(f"Could not convert power to float: {power}")
-            
+    def show_readings(self, nbfc_status):
+        nbfc_temp, fan_speed, fan_config = nbfc_status
+        temperature = read_cpu_temp()
+        if temperature is None:
+            temperature = nbfc_temp
+        power = read_apu_power()
+
+        def fmt(value, digits=1):
+            return "n/a" if value is None else f"{value:.{digits}f}"
+
+        self.temp_label.setText(f"Temperature: {fmt(temperature)}°C")
+        self.fan_speed_label.setText(f"Fan Speed: {fmt(fan_speed, 0)}%")
+        self.power_label.setText(f"Power: {fmt(power)} W")
+        self.current_profile_label.setText(f"Current Profile: {fan_config or 'n/a'}")
+        self.os_profile_label.setText(f"OS: {describe_state(current_state())}")
+
+        if fan_speed is not None:
+            self.fan_gauge.set_value(fan_speed)
+        if temperature is not None:
+            self.temp_gauge.set_value(temperature)
+        if power is not None:
+            self.power_gauge.set_value(power)
+
         # Scale the power gauge to the active boost limit plus headroom
         active = self.profile_manager.active_profile
         if active:
             self.power_gauge.set_max_value(active["fast-limit"] + 5)
 
-        # Update combined graph
-        self.combined_graph.update_data(temperature, fan_speed)
+        self.combined_graph.update_data(fmt(temperature), fmt(fan_speed))
 
         # Update tray tooltip
         self.update_tray_tooltip()

@@ -1,8 +1,20 @@
 import sys
 import os
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIcon, QPalette
 from src.app.main_window import MainWindow
+
+
+def is_dark_mode(app):
+    """Detect a dark desktop theme via Qt's color scheme or the palette."""
+    scheme = app.styleHints().colorScheme()
+    if scheme != Qt.ColorScheme.Unknown:
+        return scheme == Qt.ColorScheme.Dark
+    palette = app.palette()
+    window = palette.color(QPalette.ColorRole.Window).lightness()
+    text = palette.color(QPalette.ColorRole.WindowText).lightness()
+    return text > window
 
 
 def main():
@@ -32,50 +44,11 @@ def main():
     # Configure PyQtGraph for dark/light mode
     try:
         import pyqtgraph as pg
-        import subprocess  # Added for KDE theme detection
 
-        # Check for KDE dark mode
-        is_dark_mode = False
-
-        if os.environ.get("XDG_CURRENT_DESKTOP") == "KDE":
-            try:
-                result = subprocess.run(
-                    [
-                        "kreadconfig5",
-                        "--group",
-                        "General",
-                        "--key",
-                        "ColorScheme",
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                is_dark_mode = "dark" in result.stdout.strip().lower()
-            except Exception as e:
-                print(f"Error detecting KDE theme: {e}")
-
-        # Another approach for dark mode detection
-        if not is_dark_mode:
-            try:
-                from PyQt5.QtGui import QPalette
-
-                app_palette = app.palette()
-                # If text is lighter than background, we're likely in dark mode
-                bg_color = app_palette.color(QPalette.Window).lightness()
-                text_color = app_palette.color(QPalette.WindowText).lightness()
-                is_dark_mode = text_color > bg_color
-            except Exception as e:
-                print(f"Error using palette for theme detection: {e}")
-
-        print(f"Dark mode detected: {is_dark_mode}")
-
-        # Set PyQtGraph theme
-        if is_dark_mode:
-            pg.setConfigOption("background", "k")
-            pg.setConfigOption("foreground", "w")
-        else:
-            pg.setConfigOption("background", "w")
-            pg.setConfigOption("foreground", "k")
+        dark = is_dark_mode(app)
+        print(f"Dark mode detected: {dark}")
+        pg.setConfigOption("background", "k" if dark else "w")
+        pg.setConfigOption("foreground", "w" if dark else "k")
     except ImportError:
         print("PyQtGraph not available")
 
