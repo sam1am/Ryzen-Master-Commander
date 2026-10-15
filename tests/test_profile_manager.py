@@ -2,15 +2,11 @@ import json
 
 import pytest
 from PyQt6.QtCore import QSettings
-from PyQt6.QtWidgets import QApplication, QGroupBox, QVBoxLayout
+from PyQt6.QtWidgets import QGroupBox, QVBoxLayout
 
 from src.app.profile_manager import SETTINGS_ACTIVE_PROFILE, ProfileManager
 from tests.helpers import write
 
-
-@pytest.fixture(scope="module")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 class Recorder:

@@ -1,5 +1,3 @@
-import os
-
 from src.app import power_profiles
 from tests.helpers import write
 

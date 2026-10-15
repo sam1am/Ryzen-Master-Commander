@@ -1,6 +1,3 @@
-import pytest
-from PyQt6.QtWidgets import QApplication
-
 from src.app import reset_watcher
 from src.app.reset_watcher import ResetDetector, ResetWatcher, read_snapshot
 from tests.helpers import write
@@ -36,10 +33,6 @@ def test_detects_each_event(tmp_path):
 def test_sleep_offset_is_non_negative():
     assert reset_watcher.sleep_offset() >= -0.01
 
-
-@pytest.fixture(scope="module")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 def test_watcher_debounces_events_into_one_reapply(qapp, tmp_path, monkeypatch):

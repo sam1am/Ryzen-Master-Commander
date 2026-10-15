@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QSystemTrayIcon,
     QMenu,
-    QMessageBox,
 )
 from PyQt6.QtCore import Qt, QTimer, QSettings, QProcess
 from PyQt6.QtGui import QIcon, QAction
