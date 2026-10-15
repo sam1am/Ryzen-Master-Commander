@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import pyqtSlot, Qt, QProcess, QSettings
 
 from src.app.system_utils import apply_tdp_settings
+from src.app.tdp import normalize_profile
 
 
 class ProfileManager:
@@ -254,14 +255,7 @@ class ProfileManager:
     @staticmethod
     def _validate_power_values(fast_limit, slow_limit):
         """Raise ValueError if power values fail sanity checks."""
-        if fast_limit < 1:
-            raise ValueError(f"Boost power must be at least 1 W (got {fast_limit})")
-        if slow_limit < 1:
-            raise ValueError(f"Avg power must be at least 1 W (got {slow_limit})")
-        if fast_limit < slow_limit:
-            raise ValueError(
-                f"Boost power ({fast_limit} W) must not be less than avg power ({slow_limit} W)"
-            )
+        normalize_profile({"fast-limit": fast_limit, "slow-limit": slow_limit})
 
     def save_tdp_settings(self, profile):
         """Save TDP settings to persistent storage"""

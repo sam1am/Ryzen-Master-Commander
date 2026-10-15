@@ -3,6 +3,8 @@ import re
 import os
 from PyQt6.QtCore import QProcess
 
+from src.app.tdp import DEFAULT_MAX_POWER_W, TdpError, normalize_profile, ryzenadj_args
+
 
 def get_system_readings():
     # Get temperature and fan speed from NBFC
@@ -41,7 +43,9 @@ def get_system_readings():
     return temp, fan_speed, profile, power
 
 
-def apply_tdp_settings(current_profile, callback=None, parent=None):
+def apply_tdp_settings(
+    current_profile, callback=None, parent=None, max_power_w=DEFAULT_MAX_POWER_W
+):
     """Apply TDP settings using QProcess for non-blocking execution.
 
     Args:
@@ -50,28 +54,14 @@ def apply_tdp_settings(current_profile, callback=None, parent=None):
         parent: Parent QObject to own the QProcess (prevents garbage collection)
     """
     if current_profile:
-        command = ["ryzenadj"]
-
-        # Basic settings always included
-        if "fast-limit" in current_profile:
-            command.extend([f"--fast-limit={current_profile['fast-limit'] * 1000}"])
-        if "slow-limit" in current_profile:
-            command.extend([f"--slow-limit={current_profile['slow-limit'] * 1000}"])
-
-        # Advanced settings only if provided
-        if "slow-time" in current_profile:
-            command.extend([f"--slow-time={current_profile['slow-time'] * 1000}"])
-
-        # Other advanced parameters
-        for key in ["tctl-temp", "apu-skin-temp"]:
-            if key in current_profile:
-                command.extend([f"--{key}={current_profile[key]}"])
-
-        # Performance mode flags
-        if current_profile.get("power-saving"):
-            command.append("--power-saving")
-        elif current_profile.get("max-performance"):
-            command.append("--max-performance")
+        try:
+            profile = normalize_profile(current_profile, max_power_w)
+        except TdpError as e:
+            print(f"Refusing to apply invalid TDP settings: {e}")
+            if callback:
+                callback(False, str(e))
+            return False, str(e)
+        command = ["ryzenadj"] + ryzenadj_args(profile)
 
         print(f"Applying TDP settings with command: pkexec {' '.join(command)}")
 
