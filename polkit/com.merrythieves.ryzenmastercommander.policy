@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Ryzen Master Commander</vendor>
+  <vendor_url>https://github.com/sam1am/Ryzen-Master-Commander</vendor_url>
+
+  <!--
+    Only the validating helper is passwordless, and only for the user at the
+    active local session. The helper accepts a fixed set of operations with
+    bounded values; it never forwards raw arguments to ryzenadj or nbfc.
+    Installing fan configs (ryzen-master-commander-fan-config-installer) has
+    no action here and so requires admin authentication.
+  -->
+  <action id="com.merrythieves.ryzenmastercommander.helper">
+    <description>Adjust processor power limits and fan control</description>
+    <message>Authentication is required to change processor or fan settings</message>
+    <icon_name>cpu</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/ryzen-master-commander-helper</annotate>
+  </action>
+</policyconfig>

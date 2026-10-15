@@ -43,6 +43,15 @@ format:
 test:
 	$(DEV_VENV)/bin/pytest
 
+# Install just the privileged helpers and polkit policy, for running from a
+# source checkout without password prompts on every change. Also removes the
+# old policy that allowed running ryzenadj/nbfc as root with any arguments.
+install-helper:
+	sudo install -Dm755 bin/ryzen-master-commander-helper /usr/bin/ryzen-master-commander-helper
+	sudo install -Dm755 bin/ryzen-master-commander-fan-config-installer /usr/bin/ryzen-master-commander-fan-config-installer
+	sudo install -Dm644 polkit/com.merrythieves.ryzenmastercommander.policy /usr/share/polkit-1/actions/com.merrythieves.ryzenmastercommander.policy
+	sudo rm -f /usr/share/polkit-1/actions/com.merrythieves.ryzenadj.policy
+
 # ====== ARCH PACKAGE ======
 arch: $(BUILD_DIR)
 	@echo "Building Arch package (version $(VERSION))..."
@@ -103,7 +112,7 @@ deb: $(BUILD_DIR)
 	
 	# Copy polkit file
 	mkdir -p $(DEB_ROOT)/usr/share/polkit-1/actions/
-	cp -f polkit/com.merrythieves.ryzenadj.policy $(DEB_ROOT)/usr/share/polkit-1/actions/
+	cp -f polkit/com.merrythieves.ryzenmastercommander.policy $(DEB_ROOT)/usr/share/polkit-1/actions/
 	
 	# Build the package
 	fakeroot dpkg-deb --build $(DEB_ROOT)
@@ -179,16 +188,17 @@ rpm: $(BUILD_DIR)
 	echo "%install" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "python setup.py install --skip-build --root=%{buildroot} --prefix=/usr" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "mkdir -p %{buildroot}/usr/share/polkit-1/actions/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
-	echo "cp -p polkit/com.merrythieves.ryzenadj.policy %{buildroot}/usr/share/polkit-1/actions/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
+	echo "cp -p polkit/com.merrythieves.ryzenmastercommander.policy %{buildroot}/usr/share/polkit-1/actions/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "%files" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "%license LICENSE" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/bin/ryzen-master-commander" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/bin/ryzen-master-commander-helper" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
+	echo "/usr/bin/ryzen-master-commander-fan-config-installer" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/share/applications/ryzen-master-commander.desktop" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/share/icons/hicolor/*/apps/ryzen-master-commander.png" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/share/ryzen-master-commander/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
-	echo "/usr/share/polkit-1/actions/com.merrythieves.ryzenadj.policy" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
+	echo "/usr/share/polkit-1/actions/com.merrythieves.ryzenmastercommander.policy" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/lib/python*/site-packages/src/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "/usr/lib/python*/site-packages/ryzen_master_commander*.egg-info/" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
 	echo "" >> $(RPM_BUILD_DIR)/SPECS/$(PACKAGE_NAME).spec
@@ -307,4 +317,4 @@ release: clean all
 	@echo "Packages are ready in $(BUILD_DIR)"
 	@echo "Don't forget to push the tag: git push origin v$(VERSION)"
 
-.PHONY: all clean dev-setup dev-run lint format test arch deb rpm install-arch install-deb install-rpm bump-version release
+.PHONY: all clean dev-setup dev-run lint format test install-helper arch deb rpm install-arch install-deb install-rpm bump-version release

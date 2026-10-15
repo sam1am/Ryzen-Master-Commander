@@ -1,18 +1,220 @@
-#!/bin/bash
-# Helper script to run commands with elevated privileges
+#!/usr/bin/python3 -I
+"""Privileged helper for Ryzen Master Commander, run via pkexec.
 
-command="$1"
-shift
+The polkit policy lets the active local user run this without a password,
+so it only accepts a fixed set of operations, validates every value, and
+builds the command lines itself. Raw arguments are never passed through.
 
-case "$command" in
-  "ryzenadj")
-    pkexec /usr/bin/ryzenadj "$@"
-    ;;
-  "nbfc")
-    pkexec /usr/bin/nbfc "$@"
-    ;;
-  *)
-    echo "Unknown command: $command"
-    exit 1
-    ;;
-esac
+Self-contained on purpose: it runs as root and must not import code from
+user-writable locations.
+
+Usage:
+  helper [--dry-run] ryzenadj [--stapm-limit=MW] [--fast-limit=MW]
+         [--slow-limit=MW] [--slow-time=S] [--tctl-temp=C]
+         [--apu-skin-temp=C] [--max-performance | --power-saving]
+  helper [--dry-run] power-profile {power-saver|balanced|performance}
+  helper [--dry-run] nbfc start | update | set-auto | set-speed PERCENT
+  helper [--dry-run] nbfc config-set NAME | config-apply NAME
+"""
+
+import os
+import sys
+
+# Packaging tools rewrite the shebang and drop -I; re-exec isolated before
+# importing anything else so no environment variables or user site-packages
+# can affect a root process. (os and sys are already loaded at startup.)
+if __name__ == "__main__" and not sys.flags.isolated:
+    os.execv(sys.executable, [sys.executable, "-I", os.path.abspath(__file__)] + sys.argv[1:])
+
+import glob
+import re
+import subprocess
+
+RMC_HELPER_API = 2
+
+# Hard safety limits. The GUI enforces tighter, user-configurable ones.
+RYZENADJ_RANGES = {
+    "stapm-limit": (1000, 65000),  # mW
+    "fast-limit": (1000, 65000),  # mW
+    "slow-limit": (1000, 65000),  # mW
+    "slow-time": (1, 3600),  # s
+    "tctl-temp": (40, 105),  # °C
+    "apu-skin-temp": (30, 80),  # °C
+}
+RYZENADJ_FLAGS = ("--max-performance", "--power-saving")
+
+TOOL_DIRS = ("/usr/bin", "/usr/local/bin", "/usr/sbin", "/app/bin")
+SYSFS = "/sys"
+NBFC_CONFIG_DIRS = ("/usr/share/nbfc/configs", "/etc/nbfc/configs")
+CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.()+,-]{0,127}$")
+
+# Candidate values per profile, in order of preference.
+EPP_CHOICES = {
+    "power-saver": ("power", "balance_power"),
+    "balanced": ("balance_performance", "default", "balance_power"),
+    "performance": ("performance",),
+}
+PLATFORM_CHOICES = {
+    "power-saver": ("low-power", "quiet", "cool"),
+    "balanced": ("balanced",),
+    "performance": ("performance", "balanced-performance"),
+}
+
+
+class HelperError(Exception):
+    pass
+
+
+def find_tool(name):
+    for directory in TOOL_DIRS:
+        path = os.path.join(directory, name)
+        if os.access(path, os.X_OK):
+            return path
+    raise HelperError(f"{name} not found")
+
+
+def parse_ryzenadj_args(argv):
+    """Validate ryzenadj options and return a freshly built argument list."""
+    if not argv:
+        raise HelperError("ryzenadj: no options given")
+    values = {}
+    flags = []
+    for arg in argv:
+        if arg in RYZENADJ_FLAGS:
+            if arg in flags:
+                raise HelperError(f"duplicate option {arg}")
+            flags.append(arg)
+            continue
+        match = re.fullmatch(r"--([a-z-]+)=([0-9]{1,6})", arg)
+        if not match or match.group(1) not in RYZENADJ_RANGES:
+            raise HelperError(f"unsupported ryzenadj option: {arg!r}")
+        key, value = match.group(1), int(match.group(2))
+        low, high = RYZENADJ_RANGES[key]
+        if not low <= value <= high:
+            raise HelperError(f"{key}={value} outside allowed range {low}-{high}")
+        if key in values:
+            raise HelperError(f"duplicate option --{key}")
+        values[key] = value
+    if len(flags) > 1:
+        raise HelperError("--max-performance and --power-saving are exclusive")
+    if "fast-limit" in values and "slow-limit" in values:
+        if values["fast-limit"] < values["slow-limit"]:
+            raise HelperError("fast-limit must not be below slow-limit")
+    return [f"--{k}={v}" for k, v in values.items()] + flags
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _pick(preferred, available):
+    for value in preferred:
+        if value in available:
+            return value
+    return None
+
+
+def power_profile_writes(profile):
+    """Return the (path, value) sysfs writes needed for `profile`.
+
+    Used when power-profiles-daemon is not running. On amd-pstate-epp the
+    EPP hint is locked to "performance" while the governor is "performance",
+    so the governor is switched to "powersave" (which still honours EPP).
+    """
+    if profile not in EPP_CHOICES:
+        raise HelperError(f"unknown power profile {profile!r}")
+    writes = []
+    for cpufreq in sorted(glob.glob(os.path.join(SYSFS, "devices/system/cpu/cpu[0-9]*/cpufreq"))):
+        epp_path = os.path.join(cpufreq, "energy_performance_preference")
+        if not os.path.exists(epp_path):
+            continue
+        governors = (_read(os.path.join(cpufreq, "scaling_available_governors")) or "").split()
+        governor = _read(os.path.join(cpufreq, "scaling_governor"))
+        if governor != "powersave" and "powersave" in governors:
+            writes.append((os.path.join(cpufreq, "scaling_governor"), "powersave"))
+        prefs = (
+            _read(os.path.join(cpufreq, "energy_performance_available_preferences")) or ""
+        ).split()
+        if governor == "performance" and "powersave" in governors:
+            # The list is restricted while the performance governor is
+            # active; it opens up again once the governor is switched.
+            prefs = list(EPP_CHOICES["power-saver"] + EPP_CHOICES["balanced"]) + prefs
+        epp = _pick(EPP_CHOICES[profile], prefs)
+        if epp:
+            writes.append((epp_path, epp))
+
+    choices_path = os.path.join(SYSFS, "firmware/acpi/platform_profile_choices")
+    choice = _pick(PLATFORM_CHOICES[profile], (_read(choices_path) or "").split())
+    if choice:
+        writes.append((os.path.join(SYSFS, "firmware/acpi/platform_profile"), choice))
+    if not writes:
+        raise HelperError("no EPP or platform profile controls found")
+    return writes
+
+
+def nbfc_command(argv):
+    if not argv:
+        raise HelperError("nbfc: no operation given")
+    op, rest = argv[0], argv[1:]
+    simple = {"start": ["start"], "update": ["update"], "set-auto": ["set", "-a"]}
+    if op in simple and not rest:
+        return simple[op]
+    if op == "set-speed" and len(rest) == 1 and re.fullmatch(r"[0-9]{1,3}", rest[0]):
+        if int(rest[0]) <= 100:
+            return ["set", "-s", str(int(rest[0]))]
+        raise HelperError("fan speed must be 0-100")
+    if op in ("config-set", "config-apply") and len(rest) == 1:
+        name = rest[0]
+        if not CONFIG_NAME_RE.fullmatch(name):
+            raise HelperError(f"invalid config name {name!r}")
+        if not any(os.path.isfile(os.path.join(d, name + ".json")) for d in NBFC_CONFIG_DIRS):
+            raise HelperError(f"no installed nbfc config named {name!r}")
+        return ["config", "-s" if op == "config-set" else "-a", name]
+    raise HelperError(f"unsupported nbfc operation: {' '.join(argv)!r}")
+
+
+def main(argv):
+    dry_run = bool(argv) and argv[0] == "--dry-run"
+    if dry_run:
+        argv = argv[1:]
+    if not argv:
+        raise HelperError(__doc__.strip())
+    command, rest = argv[0], argv[1:]
+
+    if command == "power-profile":
+        if len(rest) != 1:
+            raise HelperError("power-profile takes exactly one argument")
+        for path, value in power_profile_writes(rest[0]):
+            if dry_run:
+                print(f"write {path} {value}")
+                continue
+            try:
+                with open(path, "w") as f:
+                    f.write(value)
+            except OSError as e:
+                print(f"warning: could not write {value} to {path}: {e}", file=sys.stderr)
+        return 0
+
+    if command == "ryzenadj":
+        cmd = [find_tool("ryzenadj")] + parse_ryzenadj_args(rest)
+    elif command == "nbfc":
+        cmd = [find_tool("nbfc")] + nbfc_command(rest)
+    else:
+        raise HelperError(f"unknown command {command!r}")
+
+    if dry_run:
+        print(" ".join(cmd))
+        return 0
+    return subprocess.run(cmd).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except HelperError as e:
+        print(f"ryzen-master-commander-helper: {e}", file=sys.stderr)
+        sys.exit(2)

@@ -1,0 +1,86 @@
+#!/usr/bin/python3 -I
+"""Install an nbfc fan config read from stdin. Run via pkexec.
+
+nbfc configs name the embedded-controller registers the fan service
+writes, so installing one requires admin authentication (this script has
+no polkit action of its own and falls under pkexec's default policy).
+
+Usage: ryzen-master-commander-fan-config-installer NAME < config.json
+"""
+
+import os
+import sys
+
+# Packaging tools rewrite the shebang and drop -I; re-exec isolated before
+# importing anything else so no environment variables or user site-packages
+# can affect a root process. (os and sys are already loaded at startup.)
+if __name__ == "__main__" and not sys.flags.isolated:
+    os.execv(sys.executable, [sys.executable, "-I", os.path.abspath(__file__)] + sys.argv[1:])
+
+import json
+import re
+import tempfile
+
+CONFIG_DIR = "/usr/share/nbfc/configs"
+CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.()+,-]{0,127}$")
+MAX_SIZE = 256 * 1024
+
+
+class InstallError(Exception):
+    pass
+
+
+def validate(name, data):
+    if not CONFIG_NAME_RE.fullmatch(name):
+        raise InstallError(f"invalid config name {name!r}")
+    if len(data) > MAX_SIZE:
+        raise InstallError("config too large")
+    try:
+        config = json.loads(data)
+    except ValueError as e:
+        raise InstallError(f"config is not valid JSON: {e}")
+    if not isinstance(config, dict) or not isinstance(config.get("NotebookModel"), str):
+        raise InstallError("config must be an object with a NotebookModel string")
+    fans = config.get("FanConfigurations")
+    if not isinstance(fans, list) or not fans:
+        raise InstallError("config needs a non-empty FanConfigurations list")
+    for fan in fans:
+        if not isinstance(fan, dict):
+            raise InstallError("each fan configuration must be an object")
+        for key in ("ReadRegister", "WriteRegister"):
+            value = fan.get(key)
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 255:
+                raise InstallError(f"{key} must be an integer 0-255")
+    return config
+
+
+def install(name, config):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(config, f, indent=2)
+        os.chmod(tmp, 0o644)
+        target = os.path.join(CONFIG_DIR, name + ".json")
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return target
+
+
+def main(argv):
+    if len(argv) != 1:
+        raise InstallError(__doc__.strip())
+    config = validate(argv[0], sys.stdin.read())
+    print(install(argv[0], config))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except InstallError as e:
+        print(f"ryzen-master-commander-fan-config-installer: {e}", file=sys.stderr)
+        sys.exit(2)

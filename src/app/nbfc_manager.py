@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 from PyQt6.QtWidgets import (
     QMessageBox,
@@ -8,168 +9,68 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QLabel,
 )
-from PyQt6.QtCore import QProcess, QSettings
+from PyQt6.QtCore import QSettings
+
+from src.app.privileged import run_helper
+
+
+def parse_recommended_config(stdout):
+    """Return the first config name from `nbfc config -r` output, or None."""
+    for line in stdout.splitlines():
+        line = line.strip()
+        lower = line.lower()
+        if (
+            line
+            and "error" not in lower
+            and "found" not in lower
+            and "recommend" not in lower
+            and not line.startswith(("-", "["))
+        ):
+            return line
+    return None
 
 
 class NBFCManager:
-    """Class to manage NBFC (Notebook Fan Control) setup and configuration"""
+    """Manage NBFC (Notebook Fan Control) setup and configuration."""
 
     @staticmethod
     def is_nbfc_installed():
-        """Check if NBFC is installed"""
-        try:
-            subprocess.run(
-                ["nbfc", "--version"], capture_output=True, text=True
-            )
-            return True
-        except FileNotFoundError:
-            return False
+        return shutil.which("nbfc") is not None
 
     @staticmethod
     def is_nbfc_running():
-        """Check if NBFC service is running"""
         try:
             result = subprocess.run(
-                ["nbfc", "status"], capture_output=True, text=True
+                ["nbfc", "status"], capture_output=True, text=True, timeout=5
             )
-            return "ERROR: connect()" not in result.stderr
-        except Exception:
+            return result.returncode == 0 and "ERROR" not in result.stderr
+        except (OSError, subprocess.TimeoutExpired):
             return False
-
-    @staticmethod
-    def is_nbfc_configured():
-        """Check if NBFC is configured by looking for config file"""
-        try:
-            # First check if the service can start
-            result = subprocess.run(
-                ["sudo", "nbfc", "start"], capture_output=True, text=True
-            )
-            # If there's an error about missing config file, it's not configured
-            return (
-                "ERROR: /etc/nbfc/nbfc.json: No such file or directory"
-                not in result.stderr
-            )
-        except Exception:
-            # If we can't run the command, assume it's not configured
-            return False
-
-    @staticmethod
-    def update_nbfc_configs(parent=None, callback=None):
-        """Download available NBFC configs silently using QProcess.
-
-        Args:
-            parent: Parent widget
-            callback: Optional callback function(success) to call when complete
-        """
-        process = QProcess(parent)
-
-        def on_finished(exit_code, exit_status):
-            success = exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit
-            if callback:
-                callback(success)
-            process.deleteLater()
-
-        process.finished.connect(on_finished)
-        process.start("pkexec", ["nbfc", "update"])
-
-        return None
 
     @staticmethod
     def get_recommended_config():
-        """Get the recommended config for this system"""
+        """Ask nbfc for a config matching this machine (no root needed)."""
         try:
             result = subprocess.run(
-                ["pkexec", "nbfc", "config", "-r"],
-                capture_output=True,
-                text=True,
+                ["nbfc", "config", "-r"], capture_output=True, text=True, timeout=10
             )
-
-            stdout = result.stdout.strip()
-            # print("NBFC config -r output with pkexec:")
-            # print(repr(stdout))
-
-            lines = stdout.split("\n")
-            for line in lines:
-                # Skip lines that are likely part of the header/info text
-                if (
-                    line
-                    and "error" not in line.lower()
-                    and "found" not in line.lower()
-                    and "config" not in line.lower()
-                    and "recommend" not in line.lower()
-                    and not line.startswith("-")
-                    and not line.startswith("[")
-                ):
-
-                    config_name = line.strip()
-                    if config_name:
-                        print(f"Found possible config name: {config_name}")
-                        return config_name
-
-            print("No recommended nbfc config found.")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"Error while getting recommended config: {e}")
             return None
-        except Exception as e:
-            print(f"Error while getting recommended config: {str(e)}")
-            return None
+        name = parse_recommended_config(result.stdout)
+        print(f"Recommended nbfc config: {name}")
+        return name
 
     @staticmethod
     def get_available_configs():
         """Get list of all available NBFC configs"""
-        configs = []
-        config_dirs = ["/usr/share/nbfc/configs", "/etc/nbfc/configs"]
-
-        for directory in config_dirs:
-            if os.path.exists(directory):
-                for file in os.listdir(directory):
-                    if file.endswith(".json"):
-                        configs.append(file[:-5])  # Remove .json extension
-
+        configs = set()
+        for directory in ("/usr/share/nbfc/configs", "/etc/nbfc/configs"):
+            if os.path.isdir(directory):
+                configs.update(
+                    f[:-5] for f in os.listdir(directory) if f.endswith(".json")
+                )
         return sorted(configs)
-
-    @staticmethod
-    def set_nbfc_config(config_name, parent=None, callback=None):
-        """Set NBFC to use the specified config using QProcess.
-
-        Args:
-            config_name: Name of the config to set
-            parent: Parent widget
-            callback: Optional callback function(success) to call when complete
-        """
-        process = QProcess(parent)
-
-        def on_finished(exit_code, exit_status):
-            stderr = process.readAllStandardError().data().decode('utf-8', errors='ignore')
-            success = exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit and "ERROR" not in stderr
-            if callback:
-                callback(success)
-            process.deleteLater()
-
-        process.finished.connect(on_finished)
-        process.start("pkexec", ["nbfc", "config", "-s", config_name])
-
-        return None
-
-    @staticmethod
-    def start_nbfc_service(parent=None, callback=None):
-        """Start the NBFC service using QProcess.
-
-        Args:
-            parent: Parent widget
-            callback: Optional callback function(success) to call when complete
-        """
-        process = QProcess(parent)
-
-        def on_finished(exit_code, exit_status):
-            # Check if service is actually running after the command
-            success = NBFCManager.is_nbfc_running()
-            if callback:
-                callback(success)
-            process.deleteLater()
-
-        process.finished.connect(on_finished)
-        process.start("pkexec", ["nbfc", "start"])
-
-        return None
 
     @staticmethod
     def _save_config_choice(config_name):
@@ -177,11 +78,16 @@ class NBFCManager:
         settings = QSettings("MerryThieves", "RyzenMasterCommander")
         settings.setValue("nbfc/last_config", config_name)
         settings.sync()
-        print(f"Saved NBFC config choice: {config_name}")
 
     @staticmethod
     def setup_nbfc(parent=None):
-        """Complete NBFC setup process with minimal user interaction"""
+        """Make sure the NBFC service is configured and running.
+
+        Picks a config (saved choice, then nbfc's recommendation, then
+        after refreshing the config list, then by asking the user), sets it,
+        and starts the service. The privileged steps run asynchronously and
+        strictly in sequence.
+        """
         if not NBFCManager.is_nbfc_installed():
             QMessageBox.critical(
                 parent,
@@ -190,54 +96,44 @@ class NBFCManager:
                 "Please install it using your package manager.",
             )
             return False
-
-        # If NBFC is already running, we're good
         if NBFCManager.is_nbfc_running():
             return True
-        print("NBFC is not running, attempting to start it...")
+        print("NBFC is not running, attempting to configure and start it...")
 
-        # Try to start the service first (it may just need restarting)
-        NBFCManager.start_nbfc_service(parent)
+        def start_service():
+            run_helper(["nbfc", "start"], parent)
 
-        # Check for a config saved from a previous session
+        def use_config(name):
+            NBFCManager._save_config_choice(name)
+            run_helper(
+                ["nbfc", "config-set", name],
+                parent,
+                lambda ok, _msg: start_service() if ok else None,
+            )
+
+        def ask_user():
+            dialog = ConfigSelectionDialog(parent)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_config:
+                use_config(dialog.selected_config)
+
+        def after_update(_ok, _msg):
+            recommended = NBFCManager.get_recommended_config()
+            if recommended:
+                use_config(recommended)
+            else:
+                ask_user()
+
         settings = QSettings("MerryThieves", "RyzenMasterCommander")
         last_config = settings.value("nbfc/last_config")
         if last_config:
-            print(f"Applying saved NBFC config from last session: {last_config}")
-            NBFCManager.set_nbfc_config(
-                last_config, parent,
-                callback=lambda ok: NBFCManager.start_nbfc_service(parent) if ok else None,
-            )
+            use_config(last_config)
             return True
-
-        print("No saved NBFC config, checking for recommended config...")
-        NBFCManager.update_nbfc_configs(parent)
-
         recommended = NBFCManager.get_recommended_config()
         if recommended:
-            print(f"Applying recommended NBFC config: {recommended}")
-            NBFCManager._save_config_choice(recommended)
-            NBFCManager.set_nbfc_config(
-                recommended, parent,
-                callback=lambda ok: NBFCManager.start_nbfc_service(parent) if ok else None,
-            )
-            return True
-
-        print("No recommended config found, showing selection dialog...")
-        config_dialog = ConfigSelectionDialog(parent)
-        if (
-            config_dialog.exec() == QDialog.DialogCode.Accepted
-            and config_dialog.selected_config
-        ):
-            selected = config_dialog.selected_config
-            NBFCManager._save_config_choice(selected)
-            NBFCManager.set_nbfc_config(
-                selected, parent,
-                callback=lambda ok: NBFCManager.start_nbfc_service(parent) if ok else None,
-            )
-            return True
-
-        return False
+            use_config(recommended)
+        else:
+            run_helper(["nbfc", "update"], parent, after_update)
+        return True
 
 
 class ConfigSelectionDialog(QDialog):

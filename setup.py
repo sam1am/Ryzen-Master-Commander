@@ -12,8 +12,7 @@ data_files = [
      [os.path.join(fan_profiles_source_dir, f) for f in os.listdir(fan_profiles_source_dir) if os.path.isfile(os.path.join(fan_profiles_source_dir, f))]),
     (tdp_profiles_source_dir, 
      [os.path.join(tdp_profiles_source_dir, f) for f in os.listdir(tdp_profiles_source_dir) if os.path.isfile(os.path.join(tdp_profiles_source_dir, f))]),
-    ('bin', ['bin/ryzen-master-commander-helper']),
-    ('share/polkit-1/actions', ['polkit/com.merrythieves.ryzenadj.policy']),
+    ('share/polkit-1/actions', ['polkit/com.merrythieves.ryzenmastercommander.policy']),
 ]
 
 # Add icon files using relative paths
@@ -49,6 +48,11 @@ setup(
     ],
     python_requires=">=3.8",
     data_files=data_files,
+    # Installed executable (data_files would drop the exec bit).
+    scripts=[
+        "bin/ryzen-master-commander-helper",
+        "bin/ryzen-master-commander-fan-config-installer",
+    ],
     entry_points={
         'console_scripts': [
             'ryzen-master-commander=src.main:main',

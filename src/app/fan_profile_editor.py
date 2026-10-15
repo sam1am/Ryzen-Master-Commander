@@ -1,7 +1,7 @@
 import os
 import glob
 import json
-import subprocess
+import re
 from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
@@ -14,7 +14,12 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
 )
-from PyQt6.QtCore import Qt, QPointF, QEvent, QProcess
+from PyQt6.QtCore import Qt, QPointF, QEvent
+
+from src.app.privileged import install_fan_config, run_helper
+
+# Must match CONFIG_NAME_RE in the privileged helpers.
+FAN_CONFIG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.()+,-]{0,127}$")
 
 # from PyQt6.QtGui import QCursor
 
@@ -493,28 +498,19 @@ class FanProfileEditor(QMainWindow):
             QMessageBox.warning(self, "Warning", "Please select a profile.")
             return
 
-        # Create QProcess for non-blocking execution with parent to prevent GC
-        process = QProcess(self)
-
-        def on_finished(exit_code, exit_status):
-            if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
+        def on_finished(ok, message):
+            if ok:
                 QMessageBox.information(
                     self, "Success", f"Applied fan profile '{profile_name}'."
                 )
             else:
-                stderr = process.readAllStandardError().data().decode('utf-8', errors='ignore')
-                stdout = process.readAllStandardOutput().data().decode('utf-8', errors='ignore')
-                error_details = f"Error: {stderr or stdout or 'Unknown error'}"
                 QMessageBox.critical(
                     self,
                     "Error",
-                    f"Failed to apply profile '{profile_name}'.\n{error_details}",
+                    f"Failed to apply profile '{profile_name}'.\n{message}",
                 )
-            # Clean up process after finished
-            process.deleteLater()
 
-        process.finished.connect(on_finished)
-        process.start("pkexec", ["nbfc", "config", "-a", profile_name])
+        run_helper(["nbfc", "config-apply", profile_name], self, on_finished)
 
     def save_custom_profile(self):
         """Saves the current fan curve as a new NBFC profile .json file."""
@@ -524,9 +520,9 @@ class FanProfileEditor(QMainWindow):
                 self, "Warning", "Please enter a profile name."
             )
             return
-        if any(c in name for c in '/\\:*?"<>|'):
+        if not FAN_CONFIG_NAME_RE.fullmatch(name):
             QMessageBox.warning(
-                self, "Warning", "Profile name contains invalid characters."
+                self, "Warning", "Profile names may only contain letters, digits, spaces and _ . ( ) + , -"
             )
             return
 
@@ -589,44 +585,20 @@ class FanProfileEditor(QMainWindow):
         config["FanConfigurations"][0]["TemperatureThresholds"] = thresholds
         config["FanConfigurations"][0].pop("FanSpeedPercentageOverrides", None)
 
-        try:
-            temp_dir = os.path.expanduser(
-                "~/.config/ryzen-master-commander/temp_profiles"
-            )
-            os.makedirs(temp_dir, exist_ok=True)
-            temp_file = os.path.join(temp_dir, f"{name}.json")
-            with open(temp_file, "w") as f:
-                json.dump(config, f, indent=2)
-            target_file = os.path.join(self.nbfc_configs_dir, f"{name}.json")
+        target_file = os.path.join(self.nbfc_configs_dir, f"{name}.json")
 
-            # Create QProcess for non-blocking execution with parent to prevent GC
-            process = QProcess(self)
+        def on_finished(ok, message):
+            if ok:
+                QMessageBox.information(
+                    self, "Success", f"Saved profile to {target_file}"
+                )
+                self.refresh_ui_after_save(name)
+            else:
+                QMessageBox.critical(
+                    self, "Error", f"Failed to save profile.\n{message}"
+                )
 
-            def on_finished(exit_code, exit_status):
-                if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
-                    QMessageBox.information(
-                        self, "Success", f"Saved profile to {target_file}"
-                    )
-                    self.refresh_ui_after_save(name)
-                else:
-                    stderr = process.readAllStandardError().data().decode('utf-8', errors='ignore')
-                    stdout = process.readAllStandardOutput().data().decode('utf-8', errors='ignore')
-                    error_details = f"Error: {stderr or stdout or 'Unknown error'}"
-                    QMessageBox.critical(
-                        self,
-                        "Error",
-                        f"Failed to save profile with pkexec.\n{error_details}",
-                    )
-                # Clean up process after finished
-                process.deleteLater()
-
-            process.finished.connect(on_finished)
-            process.start("pkexec", ["cp", temp_file, target_file])
-
-        except Exception as e:
-            QMessageBox.critical(
-                self, "Error", f"Failed to save profile: {str(e)}"
-            )
+        install_fan_config(name, json.dumps(config, indent=2), self, on_finished)
 
     def refresh_ui_after_save(self, saved_profile_name):
         """Refreshes the profile list and selects the newly saved profile."""

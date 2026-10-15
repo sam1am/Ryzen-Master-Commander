@@ -1,5 +1,4 @@
 import os
-import subprocess
 from PyQt6.QtWidgets import (
     QMainWindow,
     QWidget,
@@ -18,7 +17,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
 )
-from PyQt6.QtCore import Qt, QTimer, QProcess, QSettings
+from PyQt6.QtCore import Qt, QTimer, QSettings
 from PyQt6.QtGui import QIcon, QAction
 
 from src.app.graphs import CombinedGraph
@@ -26,6 +25,7 @@ from src.app.system_utils import get_system_readings
 from src.app.profile_manager import ProfileManager
 from src.app.fan_profile_editor import FanProfileEditor
 from src.app.nbfc_manager import NBFCManager
+from src.app.privileged import run_helper
 from src.app.settings_dialog import SettingsDialog
 from src.app.gauge_widget import CircularGauge
 from src.version import __version__
@@ -38,9 +38,6 @@ class MainWindow(QMainWindow):
         # Initialize instance variables
         self.profile_manager = ProfileManager()
         self.fan_speed_adjustment_delay = None
-
-        # Store QProcess references to prevent garbage collection
-        self.active_processes = []
 
         self._settings = QSettings("MerryThieves", "RyzenMasterCommander")
 
@@ -69,29 +66,6 @@ class MainWindow(QMainWindow):
 
         # Schedule first reading
         QTimer.singleShot(1000, self.update_readings)
-
-    def check_nbfc_running(self):
-        """Check if NBFC service is running"""
-        try:
-            result = subprocess.run(
-                ["nbfc", "status"], capture_output=True, text=True
-            )
-            return "ERROR: connect()" not in result.stderr
-        except Exception:
-            print(f"nbfc not running: {result.stderr}")
-            return False
-
-    def start_nbfc_service(self):
-        """Prompt user to start NBFC service"""
-        print("Attempting to start NBFC service...")
-        try:
-            subprocess.run(["pkexec", "nbfc", "start"], check=True)
-        except subprocess.CalledProcessError:
-            QMessageBox.critical(
-                self,
-                "Error",
-                "Failed to start NBFC service. Fan control features may not work properly.",
-            )
 
     def setup_system_tray(self):
         """Set up the system tray icon and menu"""
@@ -424,50 +398,13 @@ class MainWindow(QMainWindow):
         self.fan_gauge.set_value(slider_value)
 
     def apply_fan_speed(self):
-        slider_value = self.fan_speed_control_slider.value()
-
-        # Create QProcess for non-blocking execution
-        process = QProcess(self)
-
-        def on_finished(exit_code, exit_status):
-            if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
-                print(f"Fan speed set to {slider_value}%")
-            else:
-                stderr = process.readAllStandardError().data().decode('utf-8', errors='ignore')
-                error_msg = f"Error setting fan speed (exit code: {exit_code})"
-                if stderr:
-                    error_msg += f": {stderr}"
-                print(error_msg)
-            # Remove from active processes list
-            if process in self.active_processes:
-                self.active_processes.remove(process)
-
-        process.finished.connect(on_finished)
-        self.active_processes.append(process)
-        process.start("pkexec", ["nbfc", "set", "-s", str(slider_value)])
+        run_helper(
+            ["nbfc", "set-speed", str(self.fan_speed_control_slider.value())], self
+        )
 
     def set_auto_control(self):
         if self.radio_auto_control.isChecked():
-            # Create QProcess for non-blocking execution
-            process = QProcess(self)
-
-            def on_finished(exit_code, exit_status):
-                if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
-                    print("Auto fan control enabled")
-                else:
-                    stderr = process.readAllStandardError().data().decode('utf-8', errors='ignore')
-                    error_msg = f"Error setting automatic fan control (exit code: {exit_code})"
-                    if stderr:
-                        error_msg += f": {stderr}"
-                    print(error_msg)
-                # Remove from active processes list
-                if process in self.active_processes:
-                    self.active_processes.remove(process)
-
-            process.finished.connect(on_finished)
-            self.active_processes.append(process)
-            process.start("pkexec", ["nbfc", "set", "-a"])
-
+            run_helper(["nbfc", "set-auto"], self)
             self.update_fan_control_visibility()
 
     def set_manual_control(self):
